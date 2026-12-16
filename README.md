@@ -43,6 +43,42 @@ python tools/redraw_evidence.py --results output/results.json --out output   # v
 `--eval` coi video có tên bắt đầu bằng `pass` là ĐẠT, còn lại là LỖI (đổi bằng `--pass-pattern`).
 Một video ĐẠT khi có ít nhất 1 nắp và mọi nắp đều ĐẠT; video không có nắp → LỖI "không phát hiện sản phẩm".
 
+## Chế độ OCV — 1 ảnh/nắp do cảm biến quang kích chụp (`ocv_run.py`)
+
+Khi dây chuyền có cảm biến quang (chụp khi nắp ở giữa) và biết trước nội dung máy in phải in, dùng **OCV**
+(kiểm tra) thay cho OCR (đọc mù):
+
+```
+python ocv_run.py "anh/*.png" --expect-nsx "220926 20:02" --expect-hsd "220327 721"   # chuỗi lấy từ máy in
+python ocv_run.py "anh/*.png" --lot 721 --time now                                    # tự sinh theo ca sản xuất
+python tools/simulate_trigger.py --out F:/AI_ML/_ocr_scratch/trigger --burst 2        # giả lập ảnh kích từ video
+python ocv_run.py "F:/AI_ML/_ocr_scratch/trigger/*.png" --lot 721 --time 20:02 --ref-date 2026-09-22 --eval
+```
+
+Tự sinh: NSX = ngày sản xuất, HSD = NSX + `ocv.shelf_life_months` (6) tháng lịch, giờ = `--time` ± `time_window_min` (2) phút.
+Chụp loạt: `<tên>.png`, `<tên>_b1.png`… → ĐẠT nếu 1 ảnh qua hết kiểm tra (lỗi in cố định trên nắp; lóa/nhòe thì thay đổi).
+
+**Cách kiểm tra** (`ocrdate/ocv.py`): nắp → góc chữ → det (khung vuông cố định 736) → gom hàng, cắt 2 phương án
+(sát hộp / nới ngang 4× chiều cao chữ để lấy cụm mực nhạt det bỏ sót) → rec ONNX trả **ma trận xác suất CTC** →
+**căn cưỡng bức** (Viterbi) chuỗi mong đợi → xác suất TỪNG ký tự. LỖI khi:
+- một ký tự mong đợi có p < `min_char_prob` (0,5) → báo đúng ký tự, vị trí (vd `ký tự ':' vị trí 13 … p=0.00`);
+- chuỗi đọc tham lam (sau chuẩn hóa nhầm chữ↔số của font chấm) không chứa đúng chuỗi mong đợi hoặc **thừa** ký tự.
+Nhầm số↔số (0↔8, 2↔7) vẫn LỖI; `:` sau nhãn được phép đọc thành `1`, `:` giữa giờ thì không.
+
+Kết quả trên 20 ảnh giả lập (khung nắp gần tâm nhất của mỗi video; e12 không có nắp → cảm biến không kích):
+
+| | 1 ảnh/lần kích | chụp loạt 2 ảnh |
+|---|---|---|
+| Đúng | 19/20, **FP 0**, FN 1 (pass10) | 19/20, FP 0, FN 1 |
+| Thời gian GPU (TB / trung vị / max) | **0,43 / 0,38 / 1,3 s** | 0,65 / 0,58 / 1,9 s |
+| Thời gian CPU (TB) | ~2,2 s | — |
+
+- Chuỗi mong đợi sai (NSX 23/09, lô 722, giờ 20:10) → cả 6 nắp ĐẠT đều bị LỖI: OCV không chấp nhận "đọc gần đúng".
+- pass10: mực rất nhạt (chữ `H`, dấu `:` giờ gần mất, p 0,24–0,36). Chế độ video nhiều khung vẫn ĐẠT nhờ bỏ phiếu;
+  OCV 1 ảnh coi là in mờ. Tăng tương phản CLAHE (`ocv.clahe`) không cứu được → cần cải thiện chiếu sáng/mực.
+- Đã đo: căn CTC 1 lần det cho cả a/a+180 (xoay ảnh hàng), ghép lô rec đệm bội số 320 px, det khung cố định 736:
+  GPU 1,3 → 0,35 s/ảnh, kết quả không đổi.
+
 ## Kết quả trên bộ mẫu (21 video, `--ref-date 2026-09-22`)
 
 **21/21 đúng** — 6/6 ĐẠT đúng, 15/15 LỖI đúng, 0 để lọt lỗi, 0 loại nhầm (cả GPU và CPU).
@@ -145,5 +181,3 @@ cd /mnt/f/AI_ML/Prj/OCR_Date
   lập kế hoạch lại (TensorRT với profile cỡ cố định), giảm `max_frames_per_lid`, chạy OCR song song với giải mã video.
 - Chưa có phát hiện riêng cho "vết che" — hiện dựa vào việc OCR không đọc ra đủ mẫu. Lỗi nguy hiểm nhất là OCR bịa ký tự
   bị che (đã gặp ở erro3: đọc `2002` thay vì `2■02`) → giữ mẫu khớp chặt và yêu cầu ≥ 2 khung đồng ý.
-#   O C R _ D a t e  
- 

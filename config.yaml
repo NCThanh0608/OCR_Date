@@ -42,3 +42,13 @@ ocr:
   max_angle_tries: 3      # số khung thử ước lượng góc; không khung nào thấy dòng chữ -> LỖI ngay
   det_model: null    # null = PP-OCRv6_medium_det. PP-OCRv5_mobile_det nhanh hơn nhưng đọc font chấm kém
   rec_model: null    # null = PP-OCRv6_medium_rec. en_PP-OCRv5_mobile_rec: 3/4 đúng (đánh trượt mẫu chuẩn)
+
+ocv:                      # ocv_run.py: kiểm tra ảnh do cảm biến kích chụp có in ĐÚNG chuỗi mong đợi
+  min_char_prob: 0.5      # xác suất tối thiểu của MỖI ký tự mong đợi (căn CTC); ĐẠT đo được >= 0.75, lỗi che ~0
+  row_extend: 4.0         # nới ngang vùng cắt hàng (x chiều cao chữ) để lấy cụm mực nhạt det bỏ sót
+  crop_radius: 1.1        # 1 ảnh/nắp -> nới vòng cắt (Hough hơi nhỏ, chữ sát mép bị che mất ký tự cuối)
+  clahe: 0                # >0 (vd 3): thêm ảnh hàng tăng tương phản CLAHE. Đo: không cứu pass10, +100 ms -> tắt
+  det_side: 736           # det chạy trên khung vuông cố định 736 (GPU: 0,66 -> 0,35 s/ảnh, kết quả như cũ)
+  shelf_life_months: 6    # tự sinh HSD = NSX + 6 tháng lịch (22/09/26 -> 22/03/27)
+  time_window_min: 2      # giờ in chấp nhận: giờ chụp ± 2 phút
+  lot: null               # mã lô mặc định (thường lấy từ máy in / --lot)

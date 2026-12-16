@@ -130,8 +130,20 @@ class OCREngine:
     def _det_input(self, img):
         return cv2.GaussianBlur(img, (self.det_blur, self.det_blur), 0) if self.det_blur > 1 else img
 
+    det_fixed_side = 0   # >0: det chạy trên khung vuông cố định (OCV/GPU), tọa độ hộp quy về ảnh gốc
+
     def detect(self, img):
-        return list(next(iter(self.det.predict(self._det_input(img))))["dt_polys"])
+        S = self.det_fixed_side
+        if not S:
+            return list(next(iter(self.det.predict(self._det_input(img))))["dt_polys"])
+        # cỡ đầu vào cố định -> GPU không phải lập kế hoạch cuDNN lại cho mỗi ảnh xoay có cỡ khác nhau
+        h, w = img.shape[:2]
+        s = S / max(h, w)
+        small = cv2.resize(img, (max(1, round(w * s)), max(1, round(h * s))), interpolation=cv2.INTER_AREA)
+        sq = cv2.copyMakeBorder(small, 0, S - small.shape[0], 0, S - small.shape[1], cv2.BORDER_CONSTANT,
+                                value=(200, 200, 200))
+        polys = next(iter(self.det.predict(self._det_input(sq))))["dt_polys"]
+        return [np.asarray(p, np.float32) / s for p in polys]
 
     # ---------- góc dòng chữ ----------
     def estimate_angle(self, img, pre_rotations=(0, 90, 45, 135), early_deg=22.5):

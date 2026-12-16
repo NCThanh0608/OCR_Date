@@ -14,6 +14,8 @@ Ngôn ngữ làm việc với người dùng: **tiếng Việt**.
 python run.py "videos/*.mp4" --ref-date 2026-09-22 --eval -q     # đánh giá toàn bộ (~2 phút GPU, ~3,5 phút --device cpu)
 python run.py videos/pass1.mp4 --ref-date 2026-09-22             # 1 video, log từng khung
 python tools/redraw_evidence.py --results output/results.json --out output
+python tools/simulate_trigger.py --out F:/AI_ML/_ocr_scratch/trigger --burst 2               # ảnh "cảm biến kích" từ video
+python ocv_run.py "F:/AI_ML/_ocr_scratch/trigger/*.png" --lot 721 --time 20:02 --ref-date 2026-09-22 --eval -q   # OCV
 ```
 
 PowerShell: đặt `$env:PYTHONWARNINGS="ignore"` và `2>$null`; glob phải để trong nháy (`"videos/*.mp4"`).
@@ -36,6 +38,8 @@ giữ FP = 0 (để lọt lỗi nguy hiểm hơn loại nhầm). Kiểm tra nhan
   `estimate_angle`, `rotate_bound`, `crop_poly`.
 - `ocrdate/parse.py` — `group_rows` (ghép hộp thành hàng), `parse_row` (regex mẫu đầy đủ), `parse_lines`.
 - `ocrdate/pipeline.py` — góc 1 lần/nắp, khung đầu thử a/a+180 rồi khóa, bỏ phiếu ngày + giờ/lô, gọi rules.
+- `ocrdate/ocv.py` + `ocv_run.py` — **OCV** 1 ảnh/nắp (cảm biến quang): căn CTC cưỡng bức chuỗi mong đợi lên
+  ma trận xác suất rec (ONNX chạy trực tiếp), p từng ký tự + kiểm tra chéo chuỗi argmax. Hiện 19/20, FP 0, 0,35–0,45 s GPU.
 - `ocrdate/rules.py` — quy tắc ngày; `ocrdate/viz.py` — ảnh bằng chứng tiếng Việt (Pillow).
 - `models/` — ONNX PP-OCRv6_medium det/rec (+ textline_ori không còn dùng).
 
@@ -54,6 +58,10 @@ giữ FP = 0 (để lọt lỗi nguy hiểm hơn loại nhầm). Kiểm tra nhan
 - **Bộ phân loại hướng dòng PP-LCNet lật sai** font chấm → bỏ; chiều 180° chọn ở khung đầu (thử cả hai).
 - **`:` giữa giờ bắt buộc** (đọc ra `:` hoặc `1`): khi vết che rơi vào `0:`, OCR bịa `2002` (erro3 từng bị ĐẠT nhầm).
 - Ngày fallback (khi giờ/lô hỏng) phải là 1 cụm 6 số liền — không nối chữ số qua khoảng trắng.
+
+- **OCV**: `det_fixed_side` 736 (khung vuông cố định, tọa độ quy về ảnh gốc) chỉ bật trong OCV; chế độ video chưa đo lại.
+  Sai chuỗi mong đợi (ngày/lô/giờ) phải LỖI cả 6 nắp pass — kiểm tra lại sau mỗi thay đổi ở `ocv.py`.
+  `_EQUIV` chỉ cho nhầm chữ↔số; '§' = ':' sau nhãn (cho '1'); `_NORM` phải loại '§' (từng gây loại nhầm pass2/3).
 
 ## Quy tắc nghiệp vụ (đừng đổi khi chưa hỏi người dùng)
 
