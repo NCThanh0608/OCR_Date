@@ -21,12 +21,3 @@ def iter_video(path):
         finally:
             cap.release()
     return gen(), fps
-
-
-def read_frame(path, idx):
-    """Đọc tuần tự tới khung idx (seek của H.264 không chính xác tuyệt đối)."""
-    frames, _ = iter_video(path)
-    for i, f in frames:
-        if i == idx:
-            return f
-    return None

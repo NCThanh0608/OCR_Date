@@ -384,17 +384,17 @@ def match_row(ink, texts, font):
 
 
 class XlaVerifier:
-    """OCV thuần XLA. cfg['ocv_xla']: min_score, min_margin, max_extra_ink, roi."""
+    """OCV thuần XLA. cfg['ocv']: min_score, min_margin, max_extra_ink, roi, lid."""
 
     def __init__(self, font, cfg):
         self.font = font
         self.cfg = cfg
-        o = cfg.get("ocv_xla", {})
+        o = cfg.get("ocv", {})
         self.min_score = o.get("min_score", 0.5)
         self.min_margin = o.get("min_margin", 0.0)
         self.max_extra = o.get("max_extra_ink", 0.08)
-        self.roi = o.get("roi", cfg.get("ocv", {}).get("roi", [-1.15, -0.55, 1.15, 0.5]))
-        self.lid_fixed = o.get("lid") or cfg.get("ocv", {}).get("lid")
+        self.roi = o.get("roi", [-1.15, -0.55, 1.15, 0.5])
+        self.lid_fixed = o.get("lid")
 
     def _check(self, label, ink, texts):
         t, res, extra, err, f = match_row(ink, texts, self.font)

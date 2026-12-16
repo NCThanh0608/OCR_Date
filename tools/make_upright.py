@@ -1,7 +1,8 @@
 """Xoay ảnh kích về cùng 1 hướng (chữ ngang, đúng chiều đọc) quanh tâm nắp -> giả lập nắp được định hướng sẵn.
 
-Góc lấy từ kết quả OCV trước đó (ocv_results.json, trường angle = góc đã chọn giữa a và a+180):
-    python tools/make_upright.py --results <out>/ocv_results.json --src <thư mục ảnh kích> --dst <thư mục ra>
+Chỉ dùng để GIẢ LẬP dây chuyền có cơ cấu định hướng nắp. Góc chữ của từng ảnh mẫu là nhãn cố định trong
+data/upright_angles.json ({tên ảnh: góc độ, null = không có chữ}) — chương trình kiểm tra không tự dò góc.
+    python tools/make_upright.py --src <thư mục ảnh kích> --dst <thư mục ra> [--angles data/upright_angles.json]
 Ảnh không có góc (không thấy chữ) được chép nguyên. Ghi kèm <tên>.lid.json = vị trí nắp (x, y, r).
 """
 import argparse
@@ -18,13 +19,13 @@ from ocrdate.lid import detect_lid  # noqa: E402
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--results", required=True)
+    ap.add_argument("--angles", default="data/upright_angles.json")
     ap.add_argument("--src", required=True)
     ap.add_argument("--dst", required=True)
     ap.add_argument("--config", default="config.yaml")
     a = ap.parse_args()
     cfg = yaml.safe_load(open(a.config, encoding="utf-8"))
-    ang = {r["image"]: r.get("angle") for r in json.load(open(a.results, encoding="utf-8"))}
+    ang = json.load(open(a.angles, encoding="utf-8"))
     dst = Path(a.dst)
     dst.mkdir(parents=True, exist_ok=True)
     for p in sorted(Path(a.src).glob("*.png")):

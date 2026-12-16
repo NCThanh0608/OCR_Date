@@ -64,12 +64,3 @@ def render_evidence(crop_bgr, res):
         draw.text((pad, y), t, font=f, fill=col)
         y += dh
     return cv2.cvtColor(np.array(canvas), cv2.COLOR_RGB2BGR)
-
-
-def save_evidence(crop_bgr, res, out_dir):
-    d = Path(out_dir)
-    d.mkdir(parents=True, exist_ok=True)
-    p = d / f"{Path(res['video']).stem}_t{res['track']}_{res['status']}.jpg"
-    ok, buf = cv2.imencode(".jpg", render_evidence(crop_bgr, res), [cv2.IMWRITE_JPEG_QUALITY, 92])
-    p.write_bytes(buf.tobytes())  # imencode + write_bytes: an toàn với đường dẫn có dấu trên Windows
-    return p

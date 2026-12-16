@@ -12,12 +12,9 @@ frames/
 *.avi
 *.zip
 
-# Kết quả chạy (tạo lại bằng run.py)
+# Kết quả chạy (tạo lại bằng ocv_run.py)
 output/
 output_*/
-
-# Mô hình không còn dùng (bộ phân loại hướng dòng lật sai font chấm)
-models/PP-LCNet_x1_0_textline_ori/
 
 # IDE / hệ điều hành
 .vscode/
