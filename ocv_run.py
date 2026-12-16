@@ -1,5 +1,9 @@
 """OCV: kiểm tra ảnh nắp do cảm biến quang kích chụp có in ĐÚNG nội dung mong đợi.
 
+--method ai  (mặc định): PP-OCRv6 rec + căn CTC (ocrdate/ocv.py).
+--method xla: thuần xử lý ảnh, không mạng nơ-ron (ocrdate/xla.py) — cần nắp đã định hướng + font dạy bằng
+              tools/teach_font.py.
+
 Chuỗi mong đợi — chọn 1 trong 2 cách:
   1) chỉ định thẳng (lấy từ máy in):   --expect-nsx "220926 20:02" --expect-hsd "220327 721"
   2) tự sinh theo ca sản xuất:          --lot 721 [--time 20:02 | --time now] [--ref-date 2026-09-22]
@@ -25,6 +29,7 @@ from zoneinfo import ZoneInfo
 
 warnings.filterwarnings("ignore")
 import cv2  # noqa: E402
+import numpy as np  # noqa: E402
 import yaml  # noqa: E402
 
 from ocrdate.ocr import OCREngine  # noqa: E402
@@ -77,6 +82,8 @@ def main():
     ap.add_argument("--burst", type=int, default=0, help="số ảnh tối đa/lần kích (0 = dùng hết)")
     ap.add_argument("--device", choices=["cpu", "gpu"])
     ap.add_argument("--upright", action="store_true", help="ảnh đã cùng hướng (chữ ngang, đúng chiều): bỏ dò góc")
+    ap.add_argument("--method", choices=["ai", "xla"], default="ai",
+                    help="ai: PP-OCRv6 rec + căn CTC | xla: thuần xử lý ảnh (template font chấm, cần nắp đã định hướng)")
     ap.add_argument("--eval", action="store_true")
     ap.add_argument("--pass-pattern", default=r"^pass")
     ap.add_argument("-q", "--quiet", action="store_true")
@@ -89,10 +96,17 @@ def main():
         cfg.setdefault("ocv", {})["upright"] = True
     o = cfg["ocr"]
     t0 = time.perf_counter()
-    engine = OCREngine(o["lang"], o.get("det_model"), o.get("rec_model"), o.get("engine", "onnxruntime"),
-                       o.get("threads"), o.get("angle_det_side", 512), o.get("det_blur", 7),
-                       a.device or o.get("device", "cpu"), o.get("gpu_lib_dirs"))
-    ver = Verifier(engine, cfg)
+    if a.method == "xla":   # không nạp mạng nơ-ron nào
+        from ocrdate.xla import Font, XlaVerifier
+        fp = Path(cfg.get("ocv_xla", {}).get("font", "models/xla_font.npz"))
+        if not fp.exists():
+            sys.exit(f"Thiếu font {fp}: chạy tools/teach_font.py trên ảnh ĐẠT trước")
+        ver = XlaVerifier(Font.load(fp), cfg)
+    else:
+        engine = OCREngine(o["lang"], o.get("det_model"), o.get("rec_model"), o.get("engine", "onnxruntime"),
+                           o.get("threads"), o.get("angle_det_side", 512), o.get("det_blur", 7),
+                           a.device or o.get("device", "cpu"), o.get("gpu_lib_dirs"))
+        ver = Verifier(engine, cfg)
     expected = build_expected(a, cfg)
     print(f"Nạp mô hình {time.perf_counter() - t0:.1f} s. Mong đợi: NSX {expected['NSX'] if isinstance(expected['NSX'], str) else expected['NSX'][0] + ' … ' + expected['NSX'][-1][-5:]}"
           f" | {expected['HSD']}")
@@ -118,14 +132,20 @@ def main():
         results.append(res)
         print(f"{stem:12s} {'ĐẠT' if st == 'PASS' else 'LỖI'}  {1000 * dt:5.0f} ms  ảnh {res['burst_used']}/{len(frames)}"
               + (f"  [{res['path']}]" if res["path"] else "")
-              + ("" if a.quiet else "  " + " | ".join(f"{k}: '{d['read']}' p_min={d['min_prob']:.2f}" for k, d in fl.items()))
+              + ("" if a.quiet else "  " + " | ".join(
+                  f"{k}: '{d['read']}' p_min={d['min_prob']:.2f}" if "read" in d else f"{k}: NCC_min={d['min_score']:.2f}"
+                  for k, d in fl.items()))
               + ("" if st == "PASS" else f"\n    - " + "\n    - ".join(reasons[:4])))
         img = info.get("img")
+        if img is None and info.get("rows"):
+            img = np.vstack([cv2.resize(r, (800, max(1, int(800 * r.shape[0] / r.shape[1])))) for r in info["rows"]])
         if img is None:
             img = info.get("crop", frames[info.get("burst_index", 0)])
         ev = {"status": st, "reasons": reasons,
-              "nsx": f"{fl['NSX']['read']} (cần {fl['NSX']['expected']})" if "NSX" in fl else None,
-              "hsd": f"{fl['HSD']['read']} (cần {fl['HSD']['expected']})" if "HSD" in fl else None}
+              "nsx": f"{fl['NSX'].get('read', 'NCC≥' + format(fl['NSX'].get('min_score', 0), '.2f'))} (cần {fl['NSX']['expected']})"
+              if "NSX" in fl else None,
+              "hsd": f"{fl['HSD'].get('read', 'NCC≥' + format(fl['HSD'].get('min_score', 0), '.2f'))} (cần {fl['HSD']['expected']})"
+              if "HSD" in fl else None}
         for old in out.glob(f"{glob.escape(stem)}_*.jpg"):
             old.unlink()
         ok, buf = cv2.imencode(".jpg", render_evidence(img, ev), [cv2.IMWRITE_JPEG_QUALITY, 90])

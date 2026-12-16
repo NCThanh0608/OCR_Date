@@ -58,3 +58,9 @@ ocv:                      # ocv_run.py: kiểm tra ảnh do cảm biến kích c
   roi: [-1.15, -0.55, 1.15, 0.5]   # vùng chữ (x0, y0, x1, y1) theo bán kính nắp quanh tâm nắp
   lid: null               # [x, y, r] (px) khi cảm biến cố định vị trí nắp -> bỏ Hough (~15 ms); null = Hough
   warmup: true            # chạy thử lúc nạp mô hình -> nắp đầu tiên không chậm ~2 s
+
+ocv_xla:                  # OCV thuần xử lý ảnh (ocrdate/xla.py, ocv_run.py --method xla) — không dùng mạng nơ-ron
+  font: models/xla_font.npz   # template ký tự dạy bằng tools/teach_font.py từ ảnh ĐẠT
+  min_score: 0.6          # NCC tối thiểu mỗi ký tự. Đo (LOO): nắp ĐẠT >= 0.83, ký tự bị che/thiếu <= 0.41
+  min_margin: 0.0         # NCC ký tự mong đợi phải >= mọi ký tự khác tại cùng chỗ (in sai số -> LỖI)
+  max_extra_ink: 0.08     # mực ngoài các ký tự đã khớp / mực trong ký tự (thừa ký tự, vết mực)

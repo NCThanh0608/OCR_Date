@@ -22,6 +22,7 @@ import yaml
 
 from .lid import LidObs, crop_lid, detect_lid
 from .ocr import MODELS_DIR, rotate_bound
+from .xla import find_text_rows
 
 # Tập ký tự chấp nhận cho mỗi ký tự mong đợi (font chấm hay bị đọc nhầm CHỮ <-> SỐ; nhầm SỐ <-> SỐ thì vẫn LỖI).
 _EQUIV = {
@@ -293,69 +294,8 @@ class Verifier:
 
     # ---------- đường nhanh: nắp đã định hướng, vị trí biết trước ----------
     def _text_rows(self, frame, cx, cy, r):
-        """Cắt 2 hàng chữ trong ROI quanh tâm nắp bằng profile mực theo hàng (không chạy det).
-
-        -> list ảnh hàng (độ phân giải gốc), trên xuống dưới; [] nếu không thấy mực."""
-        H, W = frame.shape[:2]
-        x0, y0 = int(max(0, cx + self.roi[0] * r)), int(max(0, cy + self.roi[1] * r))
-        x1, y1 = int(min(W, cx + self.roi[2] * r)), int(min(H, cy + self.roi[3] * r))
-        roi = frame[y0:y1, x0:x1]
-        if roi.size == 0:
-            return []
-        s = 640 / roi.shape[1]
-        g = cv2.cvtColor(cv2.resize(roi, None, fx=s, fy=s, interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
-        rs = r * s
-        k = max(5, int(0.07 * rs)) | 1                            # ~1/2 chiều cao chữ: giữ chấm mực, bỏ nền
-        bh = cv2.morphologyEx(g, cv2.MORPH_BLACKHAT, cv2.getStructuringElement(cv2.MORPH_RECT, (k, k)))
-        disk = np.zeros_like(g)                                    # bỏ viền nắp tối
-        cv2.circle(disk, (int((cx - x0) * s), int((cy - y0) * s)), int(0.93 * rs), 255, -1)
-        bh[disk == 0] = 0
-        thr = max(12.0, 0.35 * float(np.percentile(bh[disk > 0], 99.5)))
-        ink = (bh > thr).astype(np.float32)
-        prof = cv2.blur(ink.sum(1, keepdims=True), (1, 5)).ravel()
-        if prof.max() < 3:
-            return []
-        on = prof > 0.25 * prof.max()
-        segs, start = [], None
-        for i, v in enumerate(np.append(on, False)):
-            if v and start is None:
-                start = i
-            elif not v and start is not None:
-                segs.append([start, i])
-                start = None
-        merged = []                                                # nối khe nhỏ (chấm rời của font chấm)
-        for a, b in segs:
-            if merged and a - merged[-1][1] <= 2:
-                merged[-1][1] = b
-            else:
-                merged.append([a, b])
-        merged = [m for m in merged if m[1] - m[0] >= 0.04 * rs]
-        if not merged:
-            return []
-        ink_of = lambda m: prof[m[0]:m[1]].sum()
-        if len(merged) >= 2:
-            # 2 hàng: cặp đoạn liền kề có nhiều mực nhất
-            i = max(range(len(merged) - 1), key=lambda i: ink_of(merged[i]) + ink_of(merged[i + 1]))
-            bands = [merged[i], merged[i + 1]]
-        else:
-            a, b = merged[0]                                       # 2 hàng dính nhau: tách tại đáy profile
-            lo, hi = a + int(0.3 * (b - a)), a + int(0.7 * (b - a))
-            if hi - lo < 2:
-                return []
-            m = lo + int(np.argmin(prof[lo:hi]))
-            bands = [[a, m], [m, b]]
-        rows = []
-        for a, b in bands:
-            h = b - a
-            col = ink[a:b].sum(0)
-            xs = np.where(col > 0)[0]
-            if not len(xs):
-                return []
-            # nới 2,5x chiều cao chữ: chữ in tràn sát mép nắp bị mặt nạ đĩa cắt (pass2 mất '2' cuối của "20:02")
-            ca, cb = max(0, xs[0] - int(2.5 * h)), min(ink.shape[1], xs[-1] + int(2.5 * h))
-            ya, yb = max(0, a - int(0.25 * h)), min(ink.shape[0], b + int(0.25 * h))
-            rows.append(roi[int(ya / s):int(math.ceil(yb / s)), int(ca / s):int(math.ceil(cb / s))])
-        return rows
+        """Cắt 2 hàng chữ bằng profile mực (thuần XLA, xem ocrdate/xla.py) -> list ảnh hàng."""
+        return [img for img, _ in find_text_rows(frame, cx, cy, r, self.roi)]
 
     def _pick_candidate(self, label, cands, read):
         """Chuỗi đọc tham lam khớp đúng 1 ứng viên -> chỉ căn ứng viên đó (bỏ 4 lần căn thừa)."""
@@ -429,7 +369,7 @@ def verify_burst(verifier, frames, expected, lids=None):
         info["burst_index"] = i
         if st == "PASS":
             return st, rs, info
-        key = sum(d["min_prob"] for d in info.get("fields", {}).values())
+        key = sum(d.get("min_prob", d.get("min_score", 0.0)) for d in info.get("fields", {}).values())
         if best is None or key > best[0]:
             best = (key, st, rs, info)
     return best[1:]

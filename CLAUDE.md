@@ -68,6 +68,11 @@ giữ FP = 0 (để lọt lỗi nguy hiểm hơn loại nhầm). Kiểm tra nhan
   ORT-gpu 1.30 lỗi CUDA với lô ≥2 ảnh rộng 1280 -> `_rec_probs` chạy từng ảnh khi W > 1120. `crop_lid` thu nhỏ trước khi tô
   mặt nạ (video vẫn 21/21).
 
+- **Yêu cầu người dùng (16/12/2026): chỉ dùng XLA (xử lý ảnh), không AI.** Nhánh `ocv-xla`: `ocrdate/xla.py` +
+  `ocv_run.py --method xla` — template font chấm (dạy bằng `tools/teach_font.py`) + quy hoạch động NCC, CPU ~70 ms,
+  LOO 19/20 FP 0. Đánh giá chuẩn = `tools/eval_xla_loo.py` (font trong models/ dạy từ chính ảnh mẫu). Thiếu chữ số 4/5/8.
+  Phần AI (PaddleOCR det/rec) còn ở chế độ video và `--method ai` — chưa bỏ, chờ người dùng quyết.
+
 ## Quy tắc nghiệp vụ (đừng đổi khi chưa hỏi người dùng)
 
 - `hsd_grace_days` (x) = **0** (Luật ATTP 55/2010 Điều 10). NSX: `today − 1 ≤ NSX ≤ today`.

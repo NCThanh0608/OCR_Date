@@ -102,6 +102,42 @@ quanh tâm nắp (đệm xám; `BORDER_REPLICATE` tạo vệt sọc làm Hough l
 Lưu ý GPU laptop hạ xung sau ~1 s rảnh → lần kế ~100 ms; nắp đến < 1 s/nắp thì không ảnh hưởng.
 onnxruntime-gpu 1.30 lỗi "CUDA illegal memory access" với lô ≥ 2 ảnh rộng 1280 → rộng > 1120 chạy từng ảnh.
 
+### OCV thuần xử lý ảnh — không dùng AI (`--method xla`)
+
+`ocrdate/xla.py`, không có mạng nơ-ron nào (chỉ OpenCV/NumPy), chạy CPU. Cần nắp đã định hướng + biết vị trí nắp.
+
+1. **Tách 2 hàng**: ROI quanh tâm nắp → blackhat (giữ chấm mực nhỏ, bỏ nền giấy bạc) → profile theo hàng.
+2. **Chuẩn hóa**: mỗi hàng về chiều cao chữ 32 px (2 lần: đo lại chiều cao thật bằng profile dọc).
+3. **Dạy font** (`tools/teach_font.py`, 1 lần): trên ảnh ĐẠT có nội dung đã biết, tách ký tự theo profile cột
+   (phép đóng nối các chấm cùng ký tự), chỉ nhận hàng tách ra **đúng** số ký tự → chuẩn hóa ngang → trung bình
+   thành template từng ký tự + khoảng khe (thường / sát `:` / khoảng trắng) → `models/xla_font.npz`.
+4. **Kiểm tra** — không tách ký tự: quy hoạch động đặt lần lượt template của chuỗi MONG ĐỢI dọc hàng
+   (NCC `TM_CCOEFF_NORMED`, ràng buộc khe đã học). Máy in phun co giãn chữ theo tốc độ băng tải → tỉ lệ ngang
+   ước lượng bằng tự tương quan profile cột, tinh ±5%. LỖI khi: NCC một ký tự < 0,6 (che/mờ/thiếu); ký tự khác khớp
+   tốt hơn tại chỗ đó (in sai số); mực thừa ngoài các ký tự > 8%.
+
+```
+python tools/teach_font.py --images "F:/AI_ML/_ocr_scratch/upright/pass*.png" --nsx "220926 20:02" --hsd "220327 721"
+python ocv_run.py "F:/AI_ML/_ocr_scratch/upright/*.png" --method xla --lot 721 --time 20:02 --ref-date 2026-09-22 --eval
+python tools/eval_xla_loo.py --dir F:/AI_ML/_ocr_scratch/upright        # đánh giá không rò rỉ (leave-one-out)
+```
+
+Kết quả **leave-one-out** (ảnh ĐẠT kiểm tra bằng font dạy từ 5 ảnh ĐẠT còn lại), 20 ảnh, CPU:
+
+| | XLA (không AI) | AI đường nhanh (GPU) |
+|---|---|---|
+| Đúng | 19/20, **FP 0**, FN 1 (pass10) | 19/20, FP 0, FN 1 (pass10) |
+| Thời gian | **TB ~70 ms, max ~140 ms (CPU)** | ĐẠT ~30 ms, LỖI ~0,3 s (GPU) |
+| NCC thấp nhất của nắp ĐẠT | 0,83–0,91 | — |
+| NCC thấp nhất của trường bị lỗi | ≤ 0,41 | — |
+
+- Mong đợi sai (NSX 23/09, lô 722/712/127, giờ 20:03/20:10) → LỖI cả 6 nắp ĐẠT.
+- Lý do cụ thể: `ký tự '0' (vị trí 7) mờ/thiếu/bị che, điểm 0.14`, `ký tự '2' giống '7' hơn (0.67 >= 0.66)`.
+- **Hạn chế**: font chỉ có các ký tự xuất hiện trong ảnh dạy (`0 1 2 3 6 7 9 : D H N S X`) — **thiếu 4, 5, 8**:
+  nội dung chứa chúng bị LỖI "font chưa dạy" (an toàn) cho tới khi dạy thêm từ 1 nắp in thử có các chữ số đó.
+  Font trong `models/` dạy từ chính các ảnh mẫu → `ocv_run.py` trên các ảnh đó lạc quan; số liệu chuẩn là LOO.
+- Chưa có bước xoay thuần XLA cho nắp chưa định hướng (PCA/projection từng sai ~1/3 nắp).
+
 ## Kết quả trên bộ mẫu (21 video, `--ref-date 2026-09-22`)
 
 **21/21 đúng** — 6/6 ĐẠT đúng, 15/15 LỖI đúng, 0 để lọt lỗi, 0 loại nhầm (cả GPU và CPU).
