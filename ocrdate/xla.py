@@ -1,6 +1,6 @@
 """OCV thuần xử lý ảnh (XLA) — không dùng mạng nơ-ron.
 
-Dành cho ảnh do cảm biến quang kích chụp, nắp ĐÃ định hướng (chữ ngang, đúng chiều), biết vị trí nắp.
+Dành cho ảnh do cảm biến quang kích chụp, biết (hoặc tìm bằng Hough) vị trí nắp; nắp quay tùy ý (dò góc 360°) hoặc đã định hướng.
 
 1. `find_text_rows`: ROI quanh tâm nắp -> blackhat (giữ chấm mực tối nhỏ) -> profile theo hàng -> 2 dải chữ.
 2. `ink_map`: chuẩn hóa mỗi hàng về chiều cao chữ H_N = 32 px, bản đồ mực = blackhat / phân vị 99,5.
@@ -334,12 +334,13 @@ def estimate_scale(ink, font):
     return round(round(font.pitch / lag / 0.05) * 0.05, 2)
 
 
-def match_row(ink, texts, font):
+def match_row(ink, texts, font, search=True):
     """Đặt chuỗi mong đợi lên hàng. texts: 1 chuỗi hoặc list ứng viên (vd giờ ±2 phút).
 
     1. Tìm tỉ lệ ngang (máy in phun co giãn chữ theo tốc độ băng tải): thô 0,70–1,40 bước 0,1 rồi tinh ±0,05,
        chỉ với ứng viên đầu (các ứng viên chỉ khác vài chữ số cuối).
     2. Ở tỉ lệ đó, chạy quy hoạch động cho mọi ứng viên, chọn tổng NCC lớn nhất.
+    search=False: chỉ dùng tỉ lệ từ tự tương quan (không có thì 1,0), bỏ dò thô — bước nhanh khi thử nhiều hướng.
     -> (chuỗi chọn, list[CharScore], mực thừa, lỗi|None, tỉ lệ)."""
     texts = [texts] if isinstance(texts, str) else list(texts)
     ok = [t for t in texts if all(c in font.templates for c in t if c != " ")]
@@ -366,8 +367,11 @@ def match_row(ink, texts, font):
         return max(sc)[1] if sc else None
 
     f0 = estimate_scale(ink, font)
-    f = best_f([f0] if f0 else [round(x, 2) for x in np.arange(0.70, 1.41, 0.10)])
-    if f is None and f0:
+    if not search:
+        f = best_f([f0 or 1.0])
+    else:
+        f = best_f([f0] if f0 else [round(x, 2) for x in np.arange(0.70, 1.41, 0.10)])
+    if f is None and f0 and search:
         f = best_f([round(x, 2) for x in np.arange(0.70, 1.41, 0.10)])
     if f is None:
         return ok[0], [], 0.0, "hàng quá ngắn so với chuỗi mong đợi", 1.0
@@ -383,6 +387,94 @@ def match_row(ink, texts, font):
     return t, res, extra, None, f
 
 
+# ---------------------------------------------------------------- dò góc chữ 360°
+A_R = 160          # bán kính nắp khi dò góc (px)
+A_HC = 0.105       # chiều cao chữ / bán kính nắp (đo trên 6 nắp ĐẠT: 0,101–0,111)
+
+
+def _angle_ink(frame, cx, cy, r):
+    """Bản đồ mực nhị phân của đĩa nắp, thu về bán kính A_R, tâm nắp ở (A_R, A_R)."""
+    H, W = frame.shape[:2]
+    s = A_R / r
+    M = np.float32([[s, 0, A_R - cx * s], [0, s, A_R - cy * s]])
+    g = cv2.warpAffine(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if frame.ndim == 3 else frame, M,
+                       (2 * A_R + 1, 2 * A_R + 1), flags=cv2.INTER_AREA, borderValue=128)
+    k = int(0.07 * A_R) | 1
+    bh = cv2.morphologyEx(g, cv2.MORPH_BLACKHAT, cv2.getStructuringElement(cv2.MORPH_RECT, (k, k)))
+    disk = np.zeros_like(g)
+    cv2.circle(disk, (A_R, A_R), int(0.93 * A_R), 255, -1)
+    bh[disk == 0] = 0
+    thr = max(12.0, 0.35 * float(np.percentile(bh[disk > 0], 99.5)))
+    return (bh > thr).astype(np.uint8)
+
+
+def _band_score(m, ang):
+    """Xoay bản đồ mực `ang` độ (chiều cv2) -> điểm "2 hàng chữ dài song song": độ phủ ngang của 2 dải cao bằng
+    chiều cao chữ, cách nhau 1,15–1,9 lần chiều cao, trừ độ phủ 2 dải sát bên ngoài (chữ thật thì bên ngoài trống;
+    vân lóa / viền nắp phủ cả hai bên)."""
+    hc = int(round(A_HC * A_R))
+    w = cv2.warpAffine(m, cv2.getRotationMatrix2D((A_R, A_R), ang, 1.0), m.shape[::-1], flags=cv2.INTER_NEAREST)
+    cs = np.vstack([np.zeros((1, w.shape[1]), np.int32), np.cumsum(w, 0, dtype=np.int32)])
+    band = ((cs[hc:] - cs[:-hc]) > 0).astype(np.uint8)
+    band = cv2.morphologyEx(band, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, (int(0.7 * hc) | 1, 1)))
+    cov = band.sum(1, dtype=np.float32) / (2 * A_R)
+    n, g = len(cov), hc + 2
+    best = -9.0
+    for p in range(int(1.15 * hc), int(1.9 * hc)):
+        if n - p - 2 * g <= 0:
+            break
+        y = np.arange(g, n - p - g)
+        best = max(best, float((cov[y] + cov[y + p] - cov[y - g] - cov[y + p + g]).max()))
+    return best
+
+
+def _sharpness(xs, ys, angs):
+    """Độ sắc profile chiếu (tổng bình phương histogram) theo các góc -> tinh chỉnh góc quanh ứng viên."""
+    t = np.deg2rad(np.asarray(angs))[:, None]
+    v = ys[None] * np.cos(t) - xs[None] * np.sin(t)     # tọa độ y sau khi xoay cv2 `ang` độ
+    nb = A_R + 1
+    idx = np.clip(((v + A_R) / 2).astype(int), 0, nb - 1)
+    out = []
+    for i in range(len(angs)):
+        h = np.convolve(np.bincount(idx[i], minlength=nb).astype(np.float32), np.ones(3) / 3, "same")
+        out.append(float((h ** 2).sum()))
+    return np.array(out)
+
+
+def text_angles(frame, cx, cy, r, k=3, step=3.0):
+    """-> list góc ứng viên (độ, chiều cv2.getRotationMatrix2D, mod 180) làm hàng chữ nằm ngang, tốt nhất trước.
+
+    Chưa phân biệt a / a + 180 (chữ ngược) — việc đó do khớp font quyết định."""
+    m = _angle_ink(frame, cx, cy, r)
+    angs = np.arange(0.0, 180.0, step)
+    sc = np.array([_band_score(m, a) for a in angs])
+    peaks = []
+    for i in np.argsort(-sc):
+        if all(abs((angs[i] - b + 90) % 180 - 90) > 8 for b in peaks):
+            peaks.append(float(angs[i]))
+        if len(peaks) == k:
+            break
+    ys, xs = np.nonzero(m)
+    xs, ys = xs.astype(np.float32) - A_R, ys.astype(np.float32) - A_R
+    out = []
+    for a in peaks:
+        fine = np.arange(a - step - 1, a + step + 1.01, 0.5)
+        out.append(float(fine[int(np.argmax(_sharpness(xs, ys, fine)))] % 180))
+    return out
+
+
+def rotate_lid(frame, cx, cy, r, ang, roi=(-1.15, -0.55, 1.15, 0.5)):
+    """Xoay ảnh `ang` độ quanh tâm nắp, chỉ tính vùng ROI (+ lề) -> (ảnh, cx, cy mới). Ngoài khung: xám 128."""
+    x0, y0 = (roi[0] - 0.05) * r, (roi[1] - 0.05) * r
+    w, h = int((roi[2] - roi[0] + 0.1) * r), int((roi[3] - roi[1] + 0.1) * r)
+    M = cv2.getRotationMatrix2D((float(cx), float(cy)), ang, 1.0)
+    M[0, 2] += -cx - x0
+    M[1, 2] += -cy - y0
+    img = cv2.warpAffine(frame, M, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT,
+                         borderValue=(128, 128, 128))
+    return img, -x0, -y0
+
+
 class XlaVerifier:
     """OCV thuần XLA. cfg['ocv']: min_score, min_margin, max_extra_ink, roi, lid."""
 
@@ -395,9 +487,12 @@ class XlaVerifier:
         self.max_extra = o.get("max_extra_ink", 0.08)
         self.roi = o.get("roi", [-1.15, -0.55, 1.15, 0.5])
         self.lid_fixed = o.get("lid")
+        self.orient = o.get("orient", "auto")            # auto: dò góc 360° | upright: nắp đã định hướng sẵn
+        self.angle_candidates = o.get("angle_candidates", 3)
+        self.angle_stop = o.get("angle_stop_score", 0.6)
 
-    def _check(self, label, ink, texts):
-        t, res, extra, err, f = match_row(ink, texts, self.font)
+    def _check(self, label, ink, texts, search=True):
+        t, res, extra, err, f = match_row(ink, texts, self.font, search)
         if err:
             return t, [f"{label}: {err}"], res, extra, f
         reasons = []
@@ -411,8 +506,29 @@ class XlaVerifier:
             reasons.append(f"{label}: mực thừa ngoài các ký tự mong đợi ({100 * extra:.0f}%)")
         return t, reasons, res, extra, f
 
+    def _verify_upright(self, frame, cx, cy, r, expected, search=True):
+        rows = find_text_rows(frame, cx, cy, r, self.roi)
+        if len(rows) != 2:
+            return "FAIL", ["Không tách được 2 hàng chữ trong vùng in (thiếu dòng/không có chữ)"], \
+                {"rows": [img for img, _ in rows], "score": -1.0}
+        inks = [ink_map(img, hc) for img, hc in rows]
+        reasons, fields, allsc = [], {}, []
+        for (k, v), ink in zip(expected.items(), inks):       # hàng trên = NSX, hàng dưới = HSD
+            c, rs, res, extra, f = self._check(k, ink, v, search)
+            reasons += rs
+            allsc += [x.score for x in res] or [0.0]
+            fields[k] = {"expected": c, "min_score": round(min((x.score for x in res), default=0.0), 3),
+                         "extra_ink": round(extra, 3), "scale_x": f,
+                         "chars": [(x.char, round(x.score, 3), x.rival, round(x.rival_score, 3)) for x in res]}
+        info = {"fields": fields, "inks": inks, "rows": [img for img, _ in rows], "score": float(np.mean(allsc))}
+        return ("PASS" if not reasons else "FAIL"), reasons, info
+
     def verify_frame(self, frame, expected, lid=None):
-        """expected: {'NSX': chuỗi | list ứng viên, 'HSD': chuỗi}; lid: (x, y, r) | dict | None (Hough)."""
+        """expected: {'NSX': chuỗi | list ứng viên, 'HSD': chuỗi}; lid: (x, y, r) | dict | None (Hough).
+
+        orient=auto: thử nhanh (không dò tỉ lệ đầy đủ) các góc ứng viên (text_angles) theo cả 2 chiều a / a+180,
+        dừng khi ĐẠT hoặc điểm khớp trung bình >= angle_stop_score (góc sai đo được <= 0,53); rồi kiểm tra đầy đủ
+        ở hướng có điểm cao nhất."""
         from .lid import detect_lid
         lid = lid or self.lid_fixed
         if lid is None:
@@ -420,16 +536,27 @@ class XlaVerifier:
             if lid is None:
                 return "FAIL", ["Không phát hiện nắp trong ảnh"], {}
         cx, cy, r = (lid["x"], lid["y"], lid["r"]) if isinstance(lid, dict) else lid
-        rows = find_text_rows(frame, cx, cy, r, self.roi)
-        if len(rows) != 2:
-            return "FAIL", ["Không tách được 2 hàng chữ trong vùng in (thiếu dòng/không có chữ)"], {"rows": len(rows)}
-        inks = [ink_map(img, hc) for img, hc in rows]
-        reasons, fields = [], {}
-        for (k, v), ink in zip(expected.items(), inks):       # hàng trên = NSX, hàng dưới = HSD
-            c, rs, res, extra, f = self._check(k, ink, v)
-            reasons += rs
-            fields[k] = {"expected": c, "min_score": round(min((x.score for x in res), default=0.0), 3),
-                         "extra_ink": round(extra, 3), "scale_x": f,
-                         "chars": [(x.char, round(x.score, 3), x.rival, round(x.rival_score, 3)) for x in res]}
-        info = {"fields": fields, "inks": inks, "rows": [img for img, _ in rows]}
-        return ("PASS" if not reasons else "FAIL"), reasons, info
+        if self.orient == "upright":
+            st, rs, info = self._verify_upright(frame, cx, cy, r, expected)
+            info["angle"] = 0.0
+            return st, rs, info
+        best = None
+        for a in text_angles(frame, cx, cy, r, self.angle_candidates):
+            for ang in (a, (a + 180) % 360):
+                img, ncx, ncy = rotate_lid(frame, cx, cy, r, ang, self.roi)
+                st, rs, info = self._verify_upright(img, ncx, ncy, r, expected, search=False)   # bước nhanh
+                info["angle"] = round(ang, 1)
+                if st == "PASS":
+                    return st, rs, info
+                if best is None or info["score"] > best[1]:
+                    best = ((img, ncx, ncy, ang), info["score"])
+                if info["score"] >= self.angle_stop:     # đủ chắc đúng hướng
+                    break
+            if best[1] >= self.angle_stop:
+                break
+        if best is None:
+            return "FAIL", ["Không tìm được hướng chữ"], {}
+        (img, ncx, ncy, ang), _ = best
+        st, rs, info = self._verify_upright(img, ncx, ncy, r, expected)          # kiểm tra đầy đủ ở hướng tốt nhất
+        info["angle"] = round(ang, 1)
+        return st, rs, info

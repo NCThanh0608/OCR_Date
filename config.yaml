@@ -21,4 +21,7 @@ ocv:                      # ocv_run.py: OCV thuần xử lý ảnh (ocrdate/xla.
   time_window_min: 2      # giờ in chấp nhận: giờ chụp ± 2 phút
   lot: null               # mã lô mặc định (thường lấy từ máy in / --lot)
   roi: [-1.15, -0.55, 1.15, 0.5]   # vùng chữ (x0, y0, x1, y1) theo bán kính nắp quanh tâm nắp
+  orient: auto            # auto: dò góc chữ 360° (nắp quay tùy ý) | upright: nắp đã định hướng sẵn (--upright)
+  angle_candidates: 3     # số góc ứng viên (mod 180) thử khớp font, mỗi góc thử 2 chiều
+  angle_stop_score: 0.6   # điểm NCC trung bình >= ngưỡng -> coi là đúng hướng, dừng thử (góc sai đo được <= 0,53)
   lid: null               # [x, y, r] (px) khi cảm biến cố định vị trí nắp -> bỏ Hough; null = Hough / <tên>.lid.json

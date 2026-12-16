@@ -15,15 +15,18 @@ Ngôn ngữ làm việc với người dùng: **tiếng Việt**.
 ## Lệnh thường dùng
 
 ```
-python tools/eval_xla_loo.py --dir F:/AI_ML/_ocr_scratch/upright                     # đánh giá chuẩn (LOO)
-python ocv_run.py "F:/AI_ML/_ocr_scratch/upright/*.png" --lot 721 --time 20:02 --ref-date 2026-09-22 --eval -q
+python tools/eval_xla_loo.py --dir F:/AI_ML/_ocr_scratch/upright                     # đánh giá chuẩn (LOO), nắp xoay sẵn
+python tools/eval_xla_loo.py --dir F:/AI_ML/_ocr_scratch/upright --test-dir F:/AI_ML/_ocr_scratch/trigger --orient auto
+python ocv_run.py "F:/AI_ML/_ocr_scratch/trigger/*.png" --lot 721 --time 20:02 --ref-date 2026-09-22 --eval -q   # dò góc
+python ocv_run.py "F:/AI_ML/_ocr_scratch/upright/*.png" --upright --lot 721 --time 20:02 --ref-date 2026-09-22 --eval -q
 python tools/teach_font.py --images "F:/AI_ML/_ocr_scratch/upright/pass*.png" --nsx "220926 20:02" --hsd "220327 721"
 python tools/simulate_trigger.py --out F:/AI_ML/_ocr_scratch/trigger --burst 2       # ảnh "cảm biến kích" từ video
 python tools/make_upright.py --src F:/AI_ML/_ocr_scratch/trigger --dst F:/AI_ML/_ocr_scratch/upright
 ```
 
 Bash trên Windows: đặt `PYTHONIOENCODING=utf-8` (in tiếng Việt qua pipe), `PYTHONWARNINGS=ignore`; glob để trong nháy.
-Kiểm tra chuẩn = LOO: hiện **19/20** (FP 0, FN 1 = pass10 mực mờ), ~70 ms CPU. Mọi thay đổi ở `xla.py` phải chạy lại,
+Kiểm tra chuẩn = LOO: hiện **19/20** (FP 0, FN 1 = pass10 mực mờ) ở cả 2 chế độ; upright ~70 ms, dò góc ĐẠT ~0,15 s /
+LỖI ~0,4 s CPU. Mọi thay đổi ở `xla.py` phải chạy lại,
 giữ FP = 0 (để lọt lỗi nguy hiểm hơn loại nhầm), và thử chuỗi mong đợi sai (lô 722, giờ 20:03, NSX 230926…) phải LỖI
 cả 6 nắp pass.
 
@@ -38,7 +41,7 @@ cả 6 nắp pass.
 ## Cấu trúc
 
 - `ocv_run.py` — CLI OCV, `--eval`, chụp loạt `_b<k>`, đọc `<tên>.lid.json`.
-- `ocrdate/xla.py` — `find_text_rows` (blackhat + profile), `ink_map` (chuẩn hóa cao 32 px), `teach`/`Font`,
+- `ocrdate/xla.py` — `text_angles` + `rotate_lid` (dò góc 360°), `find_text_rows` (blackhat + profile), `ink_map` (chuẩn hóa cao 32 px), `teach`/`Font`,
   `estimate_scale` (tự tương quan), `match_row` (DP + NCC), `XlaVerifier`.
 - `ocrdate/expect.py` — chuỗi mong đợi (`expected_strings`, `add_months`, `time_window`), `verify_burst`.
 - `ocrdate/lid.py` — Hough circle + lọc viền tối. `ocrdate/rules.py` — `production_day`. `ocrdate/viz.py` — ảnh bằng
@@ -47,6 +50,10 @@ cả 6 nắp pass.
 
 ## Quyết định kỹ thuật (đã đo, đừng đảo ngược khi chưa đo lại)
 
+- Dò góc (`orient: auto`): độ phủ 2 dải trừ dải bên ngoài (bước 3°, 3 ứng viên) -> tinh bằng độ sắc profile ->
+  chiều a/a+180 do khớp font. Chỉ độ sắc profile/PCA: sai ~1/4 (nhầm cột, vân lóa). Thử nhanh mỗi hướng với
+  `match_row(search=False)` (dò tỉ lệ đầy đủ ở hướng sai tốn ~60% thời gian), dừng khi điểm TB >= 0,6 (hướng sai
+  <= 0,53), kiểm tra đầy đủ ở hướng tốt nhất. Dạy font vẫn cần ảnh đã định hướng.
 - Kiểm tra KHÔNG tách ký tự (chấm rời, dính nhau); chỉ lúc dạy mới tách, và chỉ nhận hàng tách đúng số ký tự.
 - Chữ in phun giãn ngang theo tốc độ băng tải → chuẩn hóa ngang + ước lượng tỉ lệ (tự tương quan, lùi về dò 0,7–1,4).
 - Chuẩn hóa chiều cao 2 lần (lần 1 theo cao ước lượng của hàng, lần 2 theo profile dọc thật).
@@ -68,6 +75,6 @@ cả 6 nắp pass.
 ## Việc còn mở
 
 - Dạy thêm chữ số 4/5/8 (cần ảnh nắp in thử có các số đó).
-- Dò góc chữ bằng xử lý ảnh cho nắp chưa định hướng (PCA/projection profile trên chấm mực từng sai ~1/3 nắp).
+- Dò góc: chậm với nắp LỖI (~0,4 s/ảnh); chưa thử ảnh trải phẳng toạ độ cực; `A_HC` (cỡ chữ/bán kính) đang cố định.
 - Cần dữ liệu lớn hơn (nhiều nắp, nhiều ngày in, mực nhạt/nhòe) để đo độ chính xác thật; pass10 (mực mờ) bị loại nhầm.
 - Phần trích NĐ 43/2017 & 111/2021 chưa đối chiếu văn bản gốc.

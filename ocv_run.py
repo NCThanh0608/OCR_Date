@@ -1,7 +1,7 @@
 """OCV: kiểm tra ảnh nắp do cảm biến quang kích chụp có in ĐÚNG nội dung mong đợi.
 
-Thuần xử lý ảnh, không mạng nơ-ron (ocrdate/xla.py): cần nắp đã định hướng (chữ ngang, đúng chiều) + font dạy
-bằng tools/teach_font.py.
+Thuần xử lý ảnh, không mạng nơ-ron (ocrdate/xla.py) + font dạy bằng tools/teach_font.py.
+Nắp quay tùy ý: dò góc chữ 360° (ocv.orient: auto). Nắp đã định hướng sẵn: --upright (nhanh hơn).
 
 Chuỗi mong đợi — chọn 1 trong 2 cách:
   1) chỉ định thẳng (lấy từ máy in):   --expect-nsx "220926 20:02" --expect-hsd "220327 721"
@@ -79,6 +79,7 @@ def main():
     ap.add_argument("--time", help="giờ in HH:MM hoặc 'now' (tự sinh)")
     ap.add_argument("--ref-date", help="ngày sản xuất YYYY-MM-DD (mặc định hôm nay)")
     ap.add_argument("--burst", type=int, default=0, help="số ảnh tối đa/lần kích (0 = dùng hết)")
+    ap.add_argument("--upright", action="store_true", help="nắp đã định hướng sẵn (chữ ngang, đúng chiều): bỏ dò góc")
     ap.add_argument("--eval", action="store_true")
     ap.add_argument("--pass-pattern", default=r"^pass")
     ap.add_argument("-q", "--quiet", action="store_true")
@@ -87,6 +88,8 @@ def main():
     cfg = yaml.safe_load(open(a.config, encoding="utf-8"))
     if a.ref_date:
         cfg["reference_date"] = a.ref_date
+    if a.upright:
+        cfg.setdefault("ocv", {})["orient"] = "upright"
     fp = Path(cfg.get("ocv", {}).get("font", "models/xla_font.npz"))
     if not fp.exists():
         sys.exit(f"Thiếu font {fp}: chạy tools/teach_font.py trên ảnh ĐẠT trước")
@@ -112,9 +115,11 @@ def main():
         times.append(dt)
         fl = info.get("fields", {})
         res = {"image": stem, "status": st, "reasons": reasons, "time_ms": round(1000 * dt),
-               "burst_used": info.get("burst_index", 0) + 1, "burst_total": len(frames), "fields": fl}
+               "burst_used": info.get("burst_index", 0) + 1, "burst_total": len(frames), "angle": info.get("angle"),
+               "fields": fl}
         results.append(res)
         print(f"{stem:12s} {'ĐẠT' if st == 'PASS' else 'LỖI'}  {1000 * dt:5.0f} ms  ảnh {res['burst_used']}/{len(frames)}"
+              + (f"  góc {res['angle']:.1f}°" if res["angle"] is not None else "")
               + ("" if a.quiet else "  " + " | ".join(f"{k}: NCC_min={d['min_score']:.2f}" for k, d in fl.items()))
               + ("" if st == "PASS" else f"\n    - " + "\n    - ".join(reasons[:4])))
         if info.get("rows"):
