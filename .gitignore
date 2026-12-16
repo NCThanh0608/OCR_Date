@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Dữ liệu (lớn, không đưa lên git)
+videos/
+frames/
+*.mp4
+*.avi
+*.zip
+
+# Kết quả chạy (tạo lại bằng run.py)
+output/
+output_*/
+
+# Mô hình không còn dùng (bộ phân loại hướng dòng lật sai font chấm)
+models/PP-LCNet_x1_0_textline_ori/
+
+# IDE / hệ điều hành
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
+
+# Cấu hình cục bộ của Claude Code
+.claude/settings.local.json

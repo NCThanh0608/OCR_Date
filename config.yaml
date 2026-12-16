@@ -1,0 +1,44 @@
+# Cấu hình kiểm tra NSX/HSD
+# Xem README.md để biết lý do chọn từng giá trị.
+
+date_format: DMY          # thứ tự ngày in trên bao bì: DMY (220926 = 22/09/2026) | YMD
+timezone: Asia/Ho_Chi_Minh
+reference_date: null      # null = ngày hiện tại; video mẫu in NSX 22/09/2026 -> chạy với --ref-date 2026-09-22
+shift_start_hour: 6       # giờ bắt đầu ngày sản xuất; trước giờ này tính là ngày hôm trước
+
+rules:
+  hsd_grace_days: 0           # x: today <= HSD + x. Luật ATTP cấm KD hàng quá hạn -> 0
+  nsx_tolerance_before_days: 1  # NSX >= today - 1 (ca đêm qua 0h, bao bì in từ ca trước)
+  nsx_tolerance_after_days: 0   # NSX <= today + 0
+  check_nsx_vs_today: true      # tắt khi chạy offline trên video cũ
+  shelf_life_days: 181          # HSD - NSX kỳ vọng của SKU (null = bỏ qua). 22/09/26 -> 22/03/27 = 181 ngày
+  shelf_life_tolerance_days: 3  # cho phép lệch do in theo "+6 tháng" (tháng 28-31 ngày)
+  require_time: true            # NSX phải có đủ giờ HH:MM (mẫu in: NSX:DDMMYY HH:MM)
+  require_lot: true             # HSD phải có đủ mã lô 3 chữ số (mẫu in: HSD:DDMMYY LLL)
+  min_frames_agree: 2           # số khung tối thiểu đọc ra cùng 1 kết quả
+  min_char_conf: 0.80           # độ tin cậy OCR tối thiểu của dòng chứa ngày
+
+detection:
+  work_width: 648               # thu nhỏ ảnh để tìm nắp
+  min_radius_ratio: 0.23        # bán kính nắp / chiều rộng ảnh nhỏ
+  max_radius_ratio: 0.40
+  center_margin_ratio: 0.55     # chỉ OCR khi tâm nắp cách mép >= 0.55*r (nắp gần trọn trong khung)
+  max_gap_frames: 3             # khoảng trống tối đa giữa 2 khung cùng một nắp
+  max_rim_p10: 65               # viền nắp phải tối (đo được: nắp 17-48, vệt lóa 79-100)
+
+ocr:
+  lang: en
+  crop_max_side: 1000     # cạnh lớn nhất ảnh nắp đưa vào OCR
+  crop_radius: 1.0        # bán kính cắt / bán kính nắp (Hough hơi nhỏ -> 0.98 làm cụt chữ sát mép)
+  angle_det_side: 512     # cỡ ảnh khi ước lượng góc chữ (736: 3,3 s/nắp; 512 + dừng sớm: 0,8 s, cùng góc)
+  det_blur: 7             # làm mờ Gauss trước bộ phát hiện (xóa vân giấy + nhiễu H.264); 0 = tắt
+  engine: onnxruntime     # onnxruntime (~6x nhanh hơn, cùng kết quả; cần models/*/inference.onnx) | paddle
+  threads: null           # số luồng onnxruntime (null = mặc định)
+  device: gpu             # gpu (RTX 4050: ~2x nhanh hơn) | cpu. gpu cần onnxruntime-gpu + DLL CUDA 13/cuDNN 9, xem README
+  gpu_lib_dirs:           # thư mục chứa DLL CUDA/cuDNN (pip install --target), chỉ dùng khi device: gpu
+    - F:/AI_ML/_gpu_libs/nvidia/cu13/bin/x86_64
+    - F:/AI_ML/_gpu_libs/nvidia/cudnn/bin
+  max_frames_per_lid: 6   # chỉ OCR K khung gần tâm nhất; dừng sớm khi NSX & HSD đủ phiếu
+  max_angle_tries: 3      # số khung thử ước lượng góc; không khung nào thấy dòng chữ -> LỖI ngay
+  det_model: null    # null = PP-OCRv6_medium_det. PP-OCRv5_mobile_det nhanh hơn nhưng đọc font chấm kém
+  rec_model: null    # null = PP-OCRv6_medium_rec. en_PP-OCRv5_mobile_rec: 3/4 đúng (đánh trượt mẫu chuẩn)
