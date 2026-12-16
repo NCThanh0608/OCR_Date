@@ -76,6 +76,7 @@ def main():
     ap.add_argument("--ref-date", help="ngày sản xuất YYYY-MM-DD (mặc định hôm nay)")
     ap.add_argument("--burst", type=int, default=0, help="số ảnh tối đa/lần kích (0 = dùng hết)")
     ap.add_argument("--device", choices=["cpu", "gpu"])
+    ap.add_argument("--upright", action="store_true", help="ảnh đã cùng hướng (chữ ngang, đúng chiều): bỏ dò góc")
     ap.add_argument("--eval", action="store_true")
     ap.add_argument("--pass-pattern", default=r"^pass")
     ap.add_argument("-q", "--quiet", action="store_true")
@@ -84,6 +85,8 @@ def main():
     cfg = yaml.safe_load(open(a.config, encoding="utf-8"))
     if a.ref_date:
         cfg["reference_date"] = a.ref_date
+    if a.upright:
+        cfg.setdefault("ocv", {})["upright"] = True
     o = cfg["ocr"]
     t0 = time.perf_counter()
     engine = OCREngine(o["lang"], o.get("det_model"), o.get("rec_model"), o.get("engine", "onnxruntime"),

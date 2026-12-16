@@ -74,6 +74,7 @@ class Verifier:
         self.row_extend = oc.get("row_extend", 4.0)
         self.crop_radius = oc.get("crop_radius", 1.1)
         self.clahe = cv2.createCLAHE(clipLimit=float(oc["clahe"]), tileGridSize=(4, 4)) if oc.get("clahe") else None
+        self.upright = bool(oc.get("upright", False))
         self.rec_bucket = 320 if getattr(engine, "device", "cpu") == "gpu" else 0
         engine.det_fixed_side = int(oc.get("det_side", 0) or 0)
 
@@ -219,7 +220,8 @@ class Verifier:
         list ứng viên (vd giờ in trong cửa sổ ±2 phút quanh giờ chụp) -> chọn ứng viên căn khớp nhất.
 
         -> (status, reasons, info)."""
-        angle = self.engine.estimate_angle(crop)
+        # upright: nắp đã được định hướng sẵn (chữ ngang, đúng chiều) -> bỏ dò góc và thử chiều 180°
+        angle = 0.0 if self.upright else self.engine.estimate_angle(crop)
         if angle is None:
             return "FAIL", ["Không phát hiện dòng chữ in nào trên nắp"], {"angle": None}
         best = None
@@ -227,7 +229,7 @@ class Verifier:
         rows0 = self._rows(img0)   # det chạy 1 lần; chiều a+180 chỉ cần xoay 180° từng ảnh hàng
         if not rows0:
             return "FAIL", ["Không phát hiện dòng chữ in nào trên nắp"], {"angle": round(float(angle) % 360, 1)}
-        for a, flip in ((angle, False), (angle + 180, True)):
+        for a, flip in ((angle, False),) + (() if self.upright else ((angle + 180, True),)):
             img = cv2.rotate(img0, cv2.ROTATE_180) if flip else img0
             flat = [cv2.rotate(c, cv2.ROTATE_180) if flip else c for vs in rows0 for c in vs]
             Ps = iter(self._rec_probs(flat))
