@@ -79,6 +79,29 @@ Kết quả trên 20 ảnh giả lập (khung nắp gần tâm nhất của mỗ
 - Đã đo: căn CTC 1 lần det cho cả a/a+180 (xoay ảnh hàng), ghép lô rec đệm bội số 320 px, det khung cố định 736:
   GPU 1,3 → 0,35 s/ảnh, kết quả không đổi.
 
+### Nắp đã định hướng sẵn (`--upright`) + đường nhanh
+
+Khi cơ cấu băng tải xoay nắp về cùng hướng chữ và cảm biến cố định vị trí nắp (`ocv.lid: [x, y, r]`):
+bỏ Hough, bỏ dò góc, bỏ thử 180°, **bỏ det** — cắt ROI quanh tâm nắp, tách 2 hàng bằng profile mực (blackhat),
+rec 1 lô 2 hàng (hàng trên = NSX, dưới = HSD), đọc tham lam chọn trước 1 ứng viên giờ rồi mới căn CTC.
+Đường nhanh ra LỖI → kiểm tra lại bằng det (`fallback_det`) để không loại nhầm vì cắt hàng hụt.
+
+```
+python tools/make_upright.py --results <out>/ocv_results.json --src <ảnh kích> --dst <ra>   # giả lập + <tên>.lid.json
+python ocv_run.py "<ra>/*.png" --upright --lot 721 --time 20:02 --ref-date 2026-09-22 --eval
+```
+
+| GPU RTX 4050, 20 ảnh | Dò góc + det | `--upright` (det) | `--upright` + đường nhanh |
+|---|---|---|---|
+| Nắp ĐẠT | ~0,4–0,6 s | ~0,27 s | **~30–35 ms** (~100 ms nếu GPU vừa rảnh > 1 s) |
+| Nắp LỖI | ~0,4–0,6 s | ~0,27 s | ~0,3 s (đường nhanh + kiểm tra lại bằng det) |
+| Kết quả | 19/20, FP 0 | 19/20, FP 0 | 19/20, FP 0; sai ngày/lô/giờ mong đợi → LỖI cả 6 nắp |
+
+Đường nhanh 30 ms = tách hàng ~5 ms + rec ~20 ms + căn CTC ~5 ms. Giả lập: `make_upright.py` xoay cả khung
+quanh tâm nắp (đệm xám; `BORDER_REPLICATE` tạo vệt sọc làm Hough lệch, xoay riêng đĩa nắp thì lệch do tâm Hough sai vài %).
+Lưu ý GPU laptop hạ xung sau ~1 s rảnh → lần kế ~100 ms; nắp đến < 1 s/nắp thì không ảnh hưởng.
+onnxruntime-gpu 1.30 lỗi "CUDA illegal memory access" với lô ≥ 2 ảnh rộng 1280 → rộng > 1120 chạy từng ảnh.
+
 ## Kết quả trên bộ mẫu (21 video, `--ref-date 2026-09-22`)
 
 **21/21 đúng** — 6/6 ĐẠT đúng, 15/15 LỖI đúng, 0 để lọt lỗi, 0 loại nhầm (cả GPU và CPU).

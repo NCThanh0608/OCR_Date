@@ -77,6 +77,19 @@ class Verifier:
         self.upright = bool(oc.get("upright", False))
         self.rec_bucket = 320 if getattr(engine, "device", "cpu") == "gpu" else 0
         engine.det_fixed_side = int(oc.get("det_side", 0) or 0)
+        self.fast = bool(oc.get("fast", True)) and self.upright   # đường nhanh chỉ khi nắp đã định hướng
+        self.fallback_det = bool(oc.get("fallback_det", True))
+        self.roi = oc.get("roi", [-1.15, -0.55, 1.15, 0.5])        # vùng chữ (x0, y0, x1, y1) theo bán kính nắp
+        self.lid_fixed = oc.get("lid")                              # [x, y, r] khi cảm biến cố định vị trí nắp
+        if oc.get("warmup", True):
+            self._warmup()
+
+    def _warmup(self):
+        """Chạy thử để GPU tạo sẵn kế hoạch cuDNN cho các cỡ hay gặp -> nắp thật đầu tiên không chậm ~2 s."""
+        for B, W in ((2, 320), (2, 640), (2, 960), (1, 1280)):
+            self.sess.run(None, {self.in_name: np.zeros((B, 3, 48, W), np.float32)})
+        if self.engine.det_fixed_side:
+            self.engine.detect(np.full((self.engine.det_fixed_side,) * 2 + (3,), 200, np.uint8))
 
     # ---------- nhận dạng: ma trận xác suất ----------
     def _rec_probs(self, imgs):
@@ -95,6 +108,9 @@ class Verifier:
                 out.append(self.sess.run(None, {self.in_name: x})[0][0])
             return out
         W = min(3200, max(320, -(-max(rws) // self.rec_bucket) * self.rec_bucket))
+        if W > 1120 and len(imgs) > 1:
+            # onnxruntime-gpu 1.30: lô >= 2 ảnh rộng 1280 lỗi "CUDA illegal memory access" (Reduce) -> chạy từng ảnh
+            return [p for im in imgs for p in self._rec_probs([im])]
         batch = np.zeros((len(imgs), 3, H, W), np.float32)
         for i, (im, rw) in enumerate(zip(imgs, rws)):
             x = cv2.resize(im, (rw, H)).astype(np.float32).transpose(2, 0, 1) / 255.0
@@ -275,9 +291,126 @@ class Verifier:
                            for k, c in checks.items()}}
         return status, reasons, info
 
-    def verify_frame(self, frame, expected):
+    # ---------- đường nhanh: nắp đã định hướng, vị trí biết trước ----------
+    def _text_rows(self, frame, cx, cy, r):
+        """Cắt 2 hàng chữ trong ROI quanh tâm nắp bằng profile mực theo hàng (không chạy det).
+
+        -> list ảnh hàng (độ phân giải gốc), trên xuống dưới; [] nếu không thấy mực."""
+        H, W = frame.shape[:2]
+        x0, y0 = int(max(0, cx + self.roi[0] * r)), int(max(0, cy + self.roi[1] * r))
+        x1, y1 = int(min(W, cx + self.roi[2] * r)), int(min(H, cy + self.roi[3] * r))
+        roi = frame[y0:y1, x0:x1]
+        if roi.size == 0:
+            return []
+        s = 640 / roi.shape[1]
+        g = cv2.cvtColor(cv2.resize(roi, None, fx=s, fy=s, interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
+        rs = r * s
+        k = max(5, int(0.07 * rs)) | 1                            # ~1/2 chiều cao chữ: giữ chấm mực, bỏ nền
+        bh = cv2.morphologyEx(g, cv2.MORPH_BLACKHAT, cv2.getStructuringElement(cv2.MORPH_RECT, (k, k)))
+        disk = np.zeros_like(g)                                    # bỏ viền nắp tối
+        cv2.circle(disk, (int((cx - x0) * s), int((cy - y0) * s)), int(0.93 * rs), 255, -1)
+        bh[disk == 0] = 0
+        thr = max(12.0, 0.35 * float(np.percentile(bh[disk > 0], 99.5)))
+        ink = (bh > thr).astype(np.float32)
+        prof = cv2.blur(ink.sum(1, keepdims=True), (1, 5)).ravel()
+        if prof.max() < 3:
+            return []
+        on = prof > 0.25 * prof.max()
+        segs, start = [], None
+        for i, v in enumerate(np.append(on, False)):
+            if v and start is None:
+                start = i
+            elif not v and start is not None:
+                segs.append([start, i])
+                start = None
+        merged = []                                                # nối khe nhỏ (chấm rời của font chấm)
+        for a, b in segs:
+            if merged and a - merged[-1][1] <= 2:
+                merged[-1][1] = b
+            else:
+                merged.append([a, b])
+        merged = [m for m in merged if m[1] - m[0] >= 0.04 * rs]
+        if not merged:
+            return []
+        ink_of = lambda m: prof[m[0]:m[1]].sum()
+        if len(merged) >= 2:
+            # 2 hàng: cặp đoạn liền kề có nhiều mực nhất
+            i = max(range(len(merged) - 1), key=lambda i: ink_of(merged[i]) + ink_of(merged[i + 1]))
+            bands = [merged[i], merged[i + 1]]
+        else:
+            a, b = merged[0]                                       # 2 hàng dính nhau: tách tại đáy profile
+            lo, hi = a + int(0.3 * (b - a)), a + int(0.7 * (b - a))
+            if hi - lo < 2:
+                return []
+            m = lo + int(np.argmin(prof[lo:hi]))
+            bands = [[a, m], [m, b]]
+        rows = []
+        for a, b in bands:
+            h = b - a
+            col = ink[a:b].sum(0)
+            xs = np.where(col > 0)[0]
+            if not len(xs):
+                return []
+            # nới 2,5x chiều cao chữ: chữ in tràn sát mép nắp bị mặt nạ đĩa cắt (pass2 mất '2' cuối của "20:02")
+            ca, cb = max(0, xs[0] - int(2.5 * h)), min(ink.shape[1], xs[-1] + int(2.5 * h))
+            ya, yb = max(0, a - int(0.25 * h)), min(ink.shape[0], b + int(0.25 * h))
+            rows.append(roi[int(ya / s):int(math.ceil(yb / s)), int(ca / s):int(math.ceil(cb / s))])
+        return rows
+
+    def _pick_candidate(self, label, cands, read):
+        """Chuỗi đọc tham lam khớp đúng 1 ứng viên -> chỉ căn ứng viên đó (bỏ 4 lần căn thừa)."""
+        got = _norm_digits(read)
+        hit = [c for c in cands if _norm_digits(self._target(label, c).replace("\u00a7", ":")[len(label) + 1:]) in got]
+        return hit[:1] or cands
+
+    def verify_fast(self, frame, expected, lid=None):
+        """Nắp đã định hướng (chữ ngang, đúng chiều) + biết vị trí nắp: ROI -> 2 hàng -> rec 1 lô -> căn CTC.
+
+        Không ước lượng góc, không det, không thử 180°. LỖI ở đường nhanh -> kiểm tra lại bằng đường det
+        (`fallback_det`) để chắc không phải do cắt hàng hụt; ĐẠT thì trả ngay."""
+        lid = lid or self.lid_fixed
+        if lid is None:
+            det = detect_lid(frame, self.cfg["detection"])
+            if det is None:
+                return "FAIL", ["Không phát hiện nắp trong ảnh (cảm biến kích nhưng camera không thấy nắp)"], {}
+            lid = det
+        cx, cy, r = (lid["x"], lid["y"], lid["r"]) if isinstance(lid, dict) else lid
+        rows = self._text_rows(frame, cx, cy, r)
+        checks = {}
+        if len(rows) == 2:
+            Ps = self._rec_probs(rows)
+            for (k, v), P in zip(expected.items(), Ps):             # hàng trên = NSX, hàng dưới = HSD
+                read = self._greedy(P)
+                cands = self._pick_candidate(k, v if isinstance(v, (list, tuple)) else [v], read)
+                best = max(cands, key=lambda c: self._align(P, self._target(k, c))[0])
+                checks[k] = self._check(k, best, P, read)
+        if checks and all(c.ok for c in checks.values()):
+            info = {"angle": 0.0, "path": "fast", "img": np.vstack([cv2.resize(rw, (800, int(800 * rw.shape[0] / rw.shape[1])))
+                                                                   for rw in rows]),
+                    "fields": {k: {"expected": c.expected, "read": c.read, "min_prob": round(c.min_prob, 3),
+                                   "char_probs": [(ch, round(p, 3)) for ch, p in c.char_probs]}
+                               for k, c in checks.items()}}
+            return "PASS", [], info
+        if self.fallback_det:
+            ob = LidObs(0, cx, cy, r)
+            crop = crop_lid(frame, ob, self.cfg["ocr"]["crop_max_side"], self.crop_radius)
+            st, rs, info = self.verify_crop(crop, expected)
+            info["path"] = "fast->det"
+            info["crop"] = crop
+            return st, rs, info
+        reasons = [x for c in checks.values() for x in c.reasons] or ["Không tách được 2 hàng chữ trong vùng in"]
+        info = {"angle": 0.0, "path": "fast",
+                "fields": {k: {"expected": c.expected, "read": c.read, "min_prob": round(c.min_prob, 3),
+                               "char_probs": [(ch, round(p, 3)) for ch, p in c.char_probs]} for k, c in checks.items()}}
+        return "FAIL", reasons, info
+
+    def verify_frame(self, frame, expected, lid=None):
+        if self.fast:
+            return self.verify_fast(frame, expected, lid)
         """frame: ảnh đầy đủ do cảm biến kích chụp (nắp ở giữa)."""
-        det = detect_lid(frame, self.cfg["detection"])
+        det = lid or self.lid_fixed or detect_lid(frame, self.cfg["detection"])
+        if isinstance(det, dict):
+            det = (det["x"], det["y"], det["r"])
         if det is None:
             return "FAIL", ["Không phát hiện nắp trong ảnh (cảm biến kích nhưng camera không thấy nắp)"], {}
         ob = LidObs(0, *det)
@@ -287,12 +420,12 @@ class Verifier:
         return status, reasons, info
 
 
-def verify_burst(verifier, frames, expected):
+def verify_burst(verifier, frames, expected, lids=None):
     """Chụp loạt khi cảm biến kích: ĐẠT nếu có 1 ảnh qua mọi kiểm tra (lỗi in là cố định trên nắp, còn
     lóa/nhòe chuyển động thì thay đổi giữa các ảnh). LỖI -> trả lý do của ảnh có điểm tốt nhất."""
     best = None
     for i, f in enumerate(frames):
-        st, rs, info = verifier.verify_frame(f, expected)
+        st, rs, info = verifier.verify_frame(f, expected, lids[i] if lids else None)
         info["burst_index"] = i
         if st == "PASS":
             return st, rs, info

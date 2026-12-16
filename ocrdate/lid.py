@@ -85,16 +85,20 @@ def is_well_framed(ob, frame_shape, cfg):
 
 
 def crop_lid(frame, ob, max_side, radius=1.0):
-    """Cắt vùng nắp (phần nằm trong khung), tô ngoài đường tròn bằng màu nền để giảm nhiễu."""
+    """Cắt vùng nắp (phần nằm trong khung), tô ngoài đường tròn bằng màu nền để giảm nhiễu.
+
+    Thu nhỏ TRƯỚC rồi mới tô mặt nạ (trước đây tô trên ảnh 2592 px rồi mới thu nhỏ: ~50 ms -> ~10 ms)."""
     h, w = frame.shape[:2]
     r = int(ob.r * radius)
     x0, y0 = max(0, int(ob.x - r)), max(0, int(ob.y - r))
     x1, y1 = min(w, int(ob.x + r)), min(h, int(ob.y + r))
-    crop = frame[y0:y1, x0:x1].copy()
-    mask = np.zeros(crop.shape[:2], np.uint8)
-    cv2.circle(mask, (int(ob.x - x0), int(ob.y - y0)), r, 255, -1)
-    crop[mask == 0] = (200, 200, 200)
-    sc = max_side / max(crop.shape[:2])
+    crop = frame[y0:y1, x0:x1]
+    sc = min(1.0, max_side / max(crop.shape[:2]))
     if sc < 1:
         crop = cv2.resize(crop, None, fx=sc, fy=sc, interpolation=cv2.INTER_AREA)
+    else:
+        crop = crop.copy()
+    mask = np.zeros(crop.shape[:2], np.uint8)
+    cv2.circle(mask, (int((ob.x - x0) * sc), int((ob.y - y0) * sc)), int(r * sc), 255, -1)
+    crop[mask == 0] = (200, 200, 200)
     return crop

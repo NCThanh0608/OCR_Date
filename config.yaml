@@ -52,3 +52,9 @@ ocv:                      # ocv_run.py: kiểm tra ảnh do cảm biến kích c
   shelf_life_months: 6    # tự sinh HSD = NSX + 6 tháng lịch (22/09/26 -> 22/03/27)
   time_window_min: 2      # giờ in chấp nhận: giờ chụp ± 2 phút
   lot: null               # mã lô mặc định (thường lấy từ máy in / --lot)
+  upright: false          # true (--upright): nắp đã định hướng sẵn (chữ ngang, đúng chiều) -> bỏ dò góc/180°
+  fast: true              # (chỉ khi upright) ROI + profile mực tách 2 hàng, không det: ĐẠT ~30 ms GPU
+  fallback_det: true      # đường nhanh ra LỖI -> kiểm tra lại bằng det (chống loại nhầm do cắt hàng hụt)
+  roi: [-1.15, -0.55, 1.15, 0.5]   # vùng chữ (x0, y0, x1, y1) theo bán kính nắp quanh tâm nắp
+  lid: null               # [x, y, r] (px) khi cảm biến cố định vị trí nắp -> bỏ Hough (~15 ms); null = Hough
+  warmup: true            # chạy thử lúc nạp mô hình -> nắp đầu tiên không chậm ~2 s

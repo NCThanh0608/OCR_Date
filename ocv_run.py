@@ -104,16 +104,20 @@ def main():
     for stem, fs in group_bursts(paths).items():
         fs = fs[:a.burst] if a.burst else fs
         frames = [cv2.imread(f) for f in fs]
+        # vị trí nắp biết trước (giả lập cảm biến, tools/make_upright.py ghi <tên>.lid.json)
+        lids = [json.loads(Path(f).with_suffix(".lid.json").read_text()) if Path(f).with_suffix(".lid.json").exists()
+                else None for f in fs]
         t = time.perf_counter()
-        st, reasons, info = verify_burst(ver, frames, expected)
+        st, reasons, info = verify_burst(ver, frames, expected, lids)
         dt = time.perf_counter() - t
         times.append(dt)
         fl = info.get("fields", {})
-        res = {"image": stem, "status": st, "reasons": reasons, "time_ms": round(1000 * dt),
+        res = {"image": stem, "status": st, "reasons": reasons, "time_ms": round(1000 * dt), "path": info.get("path"),
                "burst_used": info.get("burst_index", 0) + 1, "burst_total": len(frames), "angle": info.get("angle"),
                "fields": fl}
         results.append(res)
         print(f"{stem:12s} {'ĐẠT' if st == 'PASS' else 'LỖI'}  {1000 * dt:5.0f} ms  ảnh {res['burst_used']}/{len(frames)}"
+              + (f"  [{res['path']}]" if res["path"] else "")
               + ("" if a.quiet else "  " + " | ".join(f"{k}: '{d['read']}' p_min={d['min_prob']:.2f}" for k, d in fl.items()))
               + ("" if st == "PASS" else f"\n    - " + "\n    - ".join(reasons[:4])))
         img = info.get("img")

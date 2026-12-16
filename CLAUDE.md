@@ -63,6 +63,11 @@ giữ FP = 0 (để lọt lỗi nguy hiểm hơn loại nhầm). Kiểm tra nhan
   Sai chuỗi mong đợi (ngày/lô/giờ) phải LỖI cả 6 nắp pass — kiểm tra lại sau mỗi thay đổi ở `ocv.py`.
   `_EQUIV` chỉ cho nhầm chữ↔số; '§' = ':' sau nhãn (cho '1'); `_NORM` phải loại '§' (từng gây loại nhầm pass2/3).
 
+- **OCV `--upright` + đường nhanh** (`verify_fast`): ROI quanh tâm nắp, profile mực tách 2 hàng, không det, ĐẠT ~30 ms GPU;
+  LỖI -> kiểm tra lại bằng det (`fallback_det`). Ảnh giả lập: `tools/make_upright.py` (ghi `<tên>.lid.json`).
+  ORT-gpu 1.30 lỗi CUDA với lô ≥2 ảnh rộng 1280 -> `_rec_probs` chạy từng ảnh khi W > 1120. `crop_lid` thu nhỏ trước khi tô
+  mặt nạ (video vẫn 21/21).
+
 ## Quy tắc nghiệp vụ (đừng đổi khi chưa hỏi người dùng)
 
 - `hsd_grace_days` (x) = **0** (Luật ATTP 55/2010 Điều 10). NSX: `today − 1 ≤ NSX ≤ today`.
